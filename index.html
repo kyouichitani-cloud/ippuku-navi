@@ -10,6 +10,7 @@
 <title>一服ナビ</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23F2B400'/%3E%3Ctext x='32' y='45' font-size='38' text-anchor='middle' font-family='sans-serif' font-weight='700' fill='%231B2224'%3E煙%3C/text%3E%3C/svg%3E">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.24.1/dist/maplibre-gl.css">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Dela+Gothic+One&family=Zen+Kaku+Gothic+New:wght@400;500;700&family=IBM+Plex+Mono:wght@500&display=swap">
@@ -40,7 +41,7 @@ body{background:var(--bg);color:var(--ink);font-family:var(--body);font-size:15p
 .b-sub{font-size:14px;opacity:.85;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
 .mapbox{flex:1;position:relative;min-height:0}
-#map{position:absolute;inset:0;background:var(--bg)}
+#map{position:absolute;inset:0;background:var(--bg);z-index:0}
 .chips{position:absolute;top:10px;left:0;right:0;display:flex;gap:6px;overflow-x:auto;padding:0 16px 4px;z-index:450;scrollbar-width:none}
 .chip{flex:none;border:1px solid var(--line);background:var(--surface);color:var(--ink);font:500 12px var(--body);padding:5px 11px;border-radius:999px;cursor:pointer;box-shadow:0 1px 3px rgb(0 0 0 / .15)}
 .chip.demo{background:var(--sign);color:var(--sign-ink);border-color:var(--sign);font-weight:700}
@@ -77,10 +78,13 @@ body{background:var(--bg);color:var(--ink);font-family:var(--body);font-size:15p
 .toast{position:absolute;left:50%;top:12px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:9px 14px;border-radius:10px;font-size:13px;z-index:950;max-width:calc(100% - 32px)}
 
 /* 地図のピン */
-.pin{display:grid;place-items:center;background:var(--sign);color:var(--sign-ink);border:2px solid var(--ink);border-radius:6px;font:700 12px var(--body);width:24px;height:24px;box-shadow:0 1px 3px rgb(0 0 0 / .3)}
-.pin.closed{background:#9AA5A6}
-.pin.target{width:36px;height:36px;font-size:18px;border-width:3px;border-radius:9px}
-.me-dot{width:20px;height:20px;border-radius:50%;background:var(--me);border:3px solid #fff;box-shadow:0 0 0 8px rgb(37 99 201 / .2)}
+.pin{display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:#f29900;color:#fff;border:2px solid #fff;box-shadow:0 1px 4px rgb(0 0 0 / .35)}
+.pin svg{width:16px;height:16px}
+.pin.closed{background:#9aa0a6}
+.pin.target{position:relative;width:36px;height:36px;margin-top:0;background:#ea4335;border-radius:50% 50% 50% 0;transform:rotate(-45deg);box-shadow:-2px 3px 6px rgb(0 0 0 / .35)}
+.pin.target svg{width:20px;height:20px;transform:rotate(45deg)}
+.pin.target.closed{background:#80868b}
+.me-dot{width:20px;height:20px;border-radius:50%;background:#4285f4;border:3px solid #fff;box-shadow:0 0 0 12px rgb(66 133 244 / .18),0 1px 4px rgb(0 0 0 / .4)}
 .leaflet-container{font-family:var(--body)}
 /* 地図右上の道具ボタン */
 .tools{position:absolute;right:14px;top:54px;z-index:450;display:flex;flex-direction:column;gap:8px}
@@ -107,8 +111,22 @@ body{background:var(--bg);color:var(--ink);font-family:var(--body);font-size:15p
 .fav-row b{font-size:14px}.fav-row span{font-size:12px;color:var(--muted)}
 .fav-row .d{font-family:var(--display);font-size:18px;color:var(--ink)}
 .leaflet-control-attribution{font-size:10px}
+/* 地図の上のボタン（暗いモードでも白で見やすく） */
+.tools .tool,.fab,.chips .chip:not(.demo){background:#fff;color:#3c4043;border:0;box-shadow:0 1px 4px rgb(0 0 0 / .3)}
+.tools .tool{width:52px;height:52px;padding:0;justify-content:center;border-radius:50%;font-size:9px}
+.tools .tool svg{width:20px;height:20px}
+.tools .tool[aria-pressed="true"]{background:#e8f0fe;color:#1967d2}
+.tools .tool .lock{border-color:#fff}
+.fab{width:52px;height:52px;bottom:22px}
+.fab.on{background:#fff;color:#1a73e8}
 @media (prefers-reduced-motion: reduce){.turn svg{transition:none}}
 </style>
+<script>
+// LINEの中で開いた時は、SafariやChromeで開き直す（LINE公式の openExternalBrowser を使う）
+(function(){ if(!/\bLine\//i.test(navigator.userAgent)) return; const u=new URL(location.href);
+  if(u.searchParams.has("openExternalBrowser")) return; // 付けても切り替わらない時にくり返さない
+  u.searchParams.set("openExternalBrowser","1"); location.replace(u.href); })();
+</script>
 </head>
 <body>
 <div class="app">
@@ -185,6 +203,17 @@ body{background:var(--bg);color:var(--ink);font-family:var(--body);font-size:15p
       <div class="btns one"><button class="btn" id="favClose" type="button">閉じる</button></div>
     </div>
   </div>
+  <div class="overlay" id="inApp" hidden>
+    <div class="card">
+      <h2>ブラウザで開こう</h2>
+      <p>アプリの中の画面では、現在地が使えないことがあります。メニューの「ブラウザで開く」を選ぶか、URLをコピーしてSafariやChromeに貼り付けてください。</p>
+      <p id="inAppUrl" style="user-select:all;-webkit-user-select:all;word-break:break-all"></p>
+      <div class="btns">
+        <button class="btn primary" id="copyUrl" type="button">URLをコピー</button>
+        <button class="btn" id="inAppClose" type="button">このまま使う</button>
+      </div>
+    </div>
+  </div>
   <div class="overlay" id="ageGate" hidden>
     <div class="card">
       <h2>20歳以上ですか？</h2>
@@ -199,6 +228,8 @@ body{background:var(--bg);color:var(--ink);font-family:var(--body);font-size:15p
 </div>
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://unpkg.com/maplibre-gl@5.24.1/dist/maplibre-gl.js"></script>
+<script src="https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.1.3/leaflet-maplibre-gl.js"></script>
 <script>
 /* ===== 設定 ===== */
 const ROUTER="https://routing.openstreetmap.de/routed-foot/route/v1/driving/"; // 徒歩ルート（OSRM / FOSSGIS）
@@ -274,10 +305,47 @@ function hideSpot(id){try{const o=JSON.parse(localStorage.getItem("ippuku-hidden
 const dark=matchMedia("(prefers-color-scheme: dark)").matches;
 // 開いた瞬間は、前回いた場所を表示（初めての時だけ大阪駅）
 const lastPos=lsGet("ippuku-last",null);
-const map=L.map("map",{zoomControl:false,attributionControl:true}).setView(lastPos?[lastPos.lat,lastPos.lng]:[34.7015,135.4975],16);
-// 地図は国土地理院の淡色地図（OSMのタイルは、ファイルを直接開くと403で拒否される）
-L.tileLayer("https://cyberjapandata.gsi.go.jp/xyz/pale/{z}/{x}/{y}.png",{
- maxZoom:19,maxNativeZoom:18,attribution:'<a href="https://maps.gsi.go.jp/development/ichiran.html">地理院タイル</a> | 喫煙所データ &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'}).addTo(map);
+const map=L.map("map",{zoomControl:false,attributionControl:true,maxZoom:19}).setView(lastPos?[lastPos.lat,lastPos.lng]:[34.7015,135.4975],16);
+// 背景の地図：OpenFreeMap（無料・商用OK・登録不要）をGoogleマップ風の配色にする
+function mapColors(style){
+ const road={ // [道の色, ふちの色]
+  motorway:["#fbd56a","#e8ab20"], trunk_primary:["#fdeaa8","#eec45a"], secondary_tertiary:["#ffffff","#cbd0d6"],
+  minor:["#ffffff","#d5d9de"], street:["#ffffff","#d5d9de"], service_track:["#ffffff","#dde0e4"], link:["#fdeaa8","#eec45a"],
+  motorway_link:["#fbd56a","#e8ab20"], path_pedestrian:["#dde0e5","#dde0e5"] };
+ const fill={ background:"#f1f3f4", landuse_residential:"#f1f3f4", park:"#c6ecc4", landcover_wood:"#bce4b6", landcover_grass:"#cdeec7",
+  landuse_pitch:"#bfe3c0", landuse_cemetery:"#d5e8d4", landuse_hospital:"#fbe6e6", landuse_school:"#f0ebdc", water:"#a3d4f7", building:"#e3e6ea" };
+ const drop=/^(natural_earth|building-3d|road_area_pattern|road_one_way|poi_r20|highway-shield-us|road_shield_us)/;
+ style.layers=style.layers.filter(l=>!drop.test(l.id));
+ for(const l of style.layers){
+  const paint=l.paint||(l.paint={}), layout=l.layout||(l.layout={});
+  if(fill[l.id]){ delete paint["fill-pattern"]; paint[l.type==="background"?"background-color":"fill-color"]=fill[l.id]; paint[l.type==="background"?"background-opacity":"fill-opacity"]=1; }
+  if(l.id==="building") paint["fill-outline-color"]="#d0d4d9";
+  if(l.id==="poi_transit"){ l.filter=["match",["get","class"],["airport","rail"],true,false]; layout["text-font"]=["Noto Sans Regular"]; } // 駅は出して、バス停は出さない
+  if(/^poi_r/.test(l.id)) l.filter=["all",l.filter,["!=",["get","class"],"bus"]];
+  if(l.id.startsWith("waterway")&&l.type==="line") paint["line-color"]="#a3d4f7";
+  const m=l.type==="line"&&l.id.match(/^(?:road|bridge|tunnel)_(.+?)(_casing)?$/);
+  if(m&&road[m[1]]) paint["line-color"]=road[m[1]][m[2]?1:0];
+  if(l.type==="symbol"&&JSON.stringify(layout["text-field"]||"").includes("name")){
+   layout["text-field"]=["coalesce",["get","name:ja"],["get","name"]]; // 日本語の名前だけ出す
+   paint["text-halo-color"]="#ffffff"; paint["text-halo-width"]=1.4;
+   paint["text-color"]= l.id==="poi_transit"?"#1967d2" : l.id.startsWith("water")?"#3b78b5" : l.id.startsWith("label")?"#3c4043" :
+    l.id.startsWith("poi")?["match",["get","class"],["restaurant","fast_food","cafe","bar","beer"],"#b3561c",["shop","grocery","clothing_store"],"#1a63c6",["park","garden"],"#137333",["hospital"],"#c5362c","#5f6368"]:"#5f6368";
+  }
+ }
+ return style;
+}
+function fallbackMap(){ // 上の地図が使えない端末では、国土地理院の淡色地図
+ L.tileLayer("https://cyberjapandata.gsi.go.jp/xyz/pale/{z}/{x}/{y}.png",{
+  maxZoom:19,maxNativeZoom:18,attribution:'<a href="https://maps.gsi.go.jp/development/ichiran.html">地理院タイル</a> | 喫煙所データ &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'}).addTo(map);
+}
+(async function(){
+ let layer;
+ try{
+  const res=await fetch("https://tiles.openfreemap.org/styles/liberty"); if(!res.ok) throw 0;
+  layer=L.maplibreGL({style:mapColors(await res.json()), localIdeographFontFamily:'"Hiragino Sans","Noto Sans JP",sans-serif',
+   attribution:'<a href="https://openfreemap.org">OpenFreeMap</a> &copy; <a href="https://openmaptiles.org">OpenMapTiles</a> | &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'}).addTo(map);
+ }catch(e){ try{ layer?.remove(); }catch(_){} fallbackMap(); }
+})();
 const spotLayer=L.layerGroup().addTo(map);
 let routeLine=null, routeCasing=null, meMarker=null;
 map.on("dragstart",()=>{follow=false;$("follow").classList.remove("on");});
@@ -289,12 +357,13 @@ function drawMe(){
  if(!meMarker) meMarker=L.marker([me.lat,me.lng],{icon:L.divIcon({className:"",html:'<div class="me-dot"></div>',iconSize:[20,20]}),zIndexOffset:1000}).addTo(map);
  else meMarker.setLatLng([me.lat,me.lng]);
 }
+const PIN_ICON='<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M2 15h13v4H2zM16.5 15H19v4h-2.5zM20.5 15H23v4h-2.5z"/><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M18 12c0-3-4-2-4-5"/><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M22 12c0-4-4-4-4-7"/></svg>';
 function drawSpots(){
  spotLayer.clearLayers();
  const target=ranked[choice];
  ranked.forEach((s,i)=>{
   const isT=target&&s.id===target.id;
-  const m=L.marker([s.lat,s.lng],{icon:L.divIcon({className:"",html:`<div class="pin ${isT?"target":""} ${s.st.cls==="closed"?"closed":""}">煙</div>`,iconSize:isT?[36,36]:[24,24]}),zIndexOffset:isT?900:0});
+  const m=L.marker([s.lat,s.lng],{title:s.name,icon:L.divIcon({className:"",html:`<div class="pin ${isT?"target":""} ${s.st.cls==="closed"?"closed":""}">${PIN_ICON}</div>`,iconSize:isT?[36,46]:[28,28],iconAnchor:isT?[18,45]:[14,14]}),zIndexOffset:isT?900:0});
   m.on("click",()=>{ if(mode!=="browse")return; choice=i; showBrowse(); });
   spotLayer.addLayer(m);
  });
@@ -302,9 +371,8 @@ function drawSpots(){
 function drawRoute(){
  if(routeLine){map.removeLayer(routeLine);map.removeLayer(routeCasing);routeLine=routeCasing=null;}
  if(!route) return;
- const c=getComputedStyle(document.documentElement);
- routeCasing=L.polyline(route.coords,{color:"#ffffff",weight:11,opacity:.9}).addTo(map);
- routeLine=L.polyline(route.coords,{color:c.getPropertyValue("--route").trim()||"#0E6F74",weight:6}).addTo(map);
+ routeCasing=L.polyline(route.coords,{color:"#1558d6",weight:10}).addTo(map);
+ routeLine=L.polyline(route.coords,{color:"#4c8bf5",weight:6}).addTo(map);
 }
 
 /* ===== データ ===== */
@@ -370,6 +438,7 @@ async function loadOSM(p,radius=SEARCH_RADIUS){
 }
 // 地図を動かしたら、そのエリアの喫煙所も読み込む（ピンだけ増やす）
 map.on("moveend",()=>{ if(mode!=="browse"||follow) return; const c=map.getCenter(); loadArea({lat:c.lat,lng:c.lng}).then(()=>drawAll()); });
+const FIT={maxZoom:18,paddingTopLeft:[40,70],paddingBottomRight:[95,45]};
 function drawAll(){ if(!me) return; const hid=hiddenIds(), now=new Date(); const keep=ranked[choice]?.id;
  const extra=spots.filter(s=>!hid.includes(s.id)&&typeOK(s)&&!ranked.some(r=>r.id===s.id)).map(s=>({...s,d:dist(me,s),st:status(s,now)}));
  ranked=ranked.concat(extra).sort(sorter); choice=Math.max(0,ranked.findIndex(r=>r.id===keep)); drawSpots(); }
@@ -415,8 +484,8 @@ async function showBrowse(){
  const r=await fetchRoute(me,t); if(mode!=="browse"||ranked[choice]!==t) return;
  if(r){ route=r; drawRoute(); $("eta").innerHTML=`${mins(r.total)}分<small>${Math.round(r.total)}m</small>`;
    setBanner(`徒歩${mins(r.total)}<small>分</small>`,`${Math.round(r.total)}m・${t.name}`,br);
-   map.fitBounds(L.latLngBounds(r.coords).pad(.25),{maxZoom:18}); }
- else { route=null; drawRoute(); map.fitBounds(L.latLngBounds([[me.lat,me.lng],[t.lat,t.lng]]).pad(.4),{maxZoom:18}); }
+   map.fitBounds(L.latLngBounds(r.coords),FIT); }
+ else { route=null; drawRoute(); map.fitBounds(L.latLngBounds([[me.lat,me.lng],[t.lat,t.lng]]),FIT); }
 }
 function bearing(a,b){const r=Math.PI/180;const y=Math.sin((b.lng-a.lng)*r)*Math.cos(b.lat*r);
  const x=Math.cos(a.lat*r)*Math.sin(b.lat*r)-Math.sin(a.lat*r)*Math.cos(b.lat*r)*Math.cos((b.lng-a.lng)*r);return (Math.atan2(y,x)/r+360)%360;}
@@ -565,8 +634,17 @@ function setMe(p){
  else if(first||!ranked.length) rerank();
  else if(!gpsOK) rerank();
 }
+// LINE・Instagramなど、アプリの中のブラウザかどうか
+const ua=navigator.userAgent;
+const IN_APP=/\bLine\/|Instagram|FBAN|FBAV|Twitter|BytedanceWebview|musical_ly|; wv\)/i.test(ua)||(/iPhone|iPad/.test(ua)&&!/Safari\//.test(ua)&&!navigator.standalone);
+const SHARE_URL=location.origin+location.pathname;
+$("inAppUrl").textContent=SHARE_URL;
+$("inAppClose").onclick=()=>{$("inApp").hidden=true;};
+$("copyUrl").onclick=async()=>{ try{ await navigator.clipboard.writeText(SHARE_URL); $("copyUrl").textContent="コピーしました"; }
+  catch(e){ $("copyUrl").textContent="上のURLを長押し"; } };
 function startDemo(reason){
  gpsOK=false; toast(reason);
+ if(IN_APP) $("inApp").hidden=false; // 現在地が取れなかった時だけ案内する
  const c=$("chips"); c.hidden=false;
  c.innerHTML='<span class="chip demo">デモ</span>'+DEMO_PLACES.map((p,i)=>`<button class="chip" type="button" data-i="${i}">${esc(p.name)}</button>`).join("");
  c.querySelectorAll("button").forEach(b=>b.onclick=()=>{ if(mode==="nav") endNav(); setMe({...DEMO_PLACES[b.dataset.i]}); });
