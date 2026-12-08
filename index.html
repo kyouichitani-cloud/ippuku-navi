@@ -64,7 +64,7 @@ body{background:var(--bg);color:var(--ink);font-family:var(--body);font-size:15p
 .btn{display:flex;align-items:center;justify-content:center;gap:6px;font:700 15px var(--body);padding:13px 16px;border-radius:12px;border:1px solid var(--line);background:transparent;color:var(--ink);cursor:pointer;text-decoration:none}
 .btn.primary{background:var(--route);border-color:var(--route);color:#fff}
 .btn.stop{background:var(--closed);border-color:var(--closed);color:#fff}
-.btn:disabled{opacity:.5}
+.btn:disabled,.btn[aria-disabled="true"]{opacity:.5}
 .btn:focus-visible,.chip:focus-visible,.fab:focus-visible{outline:2px solid var(--me);outline-offset:2px}
 .nav-row{display:flex;justify-content:space-between;align-items:center;gap:12px}
 .nav-row .big{font-family:var(--display);font-size:26px;line-height:1;font-variant-numeric:tabular-nums}
@@ -154,7 +154,7 @@ body{background:var(--bg);color:var(--ink);font-family:var(--body);font-size:15p
     <div class="memo" id="dMemo"></div>
     <div class="tags" id="dTags"></div>
     <div class="btns">
-      <button class="btn primary" id="start" type="button" disabled>Googleマップでナビ</button>
+      <a class="btn primary" id="start" aria-disabled="true">Googleマップでナビ</a>
       <button class="btn" id="other" type="button" disabled>次の候補</button>
     </div>
     <button class="ad" id="adSlot" type="button"><span class="adl">広告</span><span><b>一服ナビ プレミアム</b><br><span class="s">種類で絞り込み・雨の日・お気に入り｜<span data-price></span>買い切り</span></span></button>
@@ -450,13 +450,13 @@ function showBrowse(){
  drawSpots();
  const t=ranked[choice];
  if(!t){ $("dName").textContent="近くに見つかりません"; $("dMemo").textContent="3km以内に登録された無料の喫煙所がありません。"; $("eta").textContent="--";
-   $("dTags").innerHTML=""; $("start").disabled=true; $("other").disabled=true; setBanner("--","近くに喫煙所がありません",0); return; }
+   $("dTags").innerHTML=""; $("start").removeAttribute("href"); $("start").setAttribute("aria-disabled","true"); $("other").disabled=true; setBanner("--","近くに喫煙所がありません",0); return; }
  $("rank").textContent=choice===0?(tobaccoMode==="paper"?"紙巻きが吸える近くの喫煙所":tobaccoMode==="heated"?"加熱式エリア優先":rain?"雨でも濡れにくい近くの喫煙所":"いちばん近い無料喫煙所"):`候補 ${choice+1}件目`;
  $("favToggle").setAttribute("aria-pressed",String(favs.some(f=>f.id===t.id)));
  $("dName").textContent=t.name; $("dMemo").textContent=t.memo;
  $("dTags").innerHTML=`<span class="tag ${t.st.cls}">${esc(t.st.text)}</span><span class="tag">${esc(t.place)}</span><span class="tag">${esc(t.floor)}</span><span class="tag">${t.tobacco?TYPE_LABEL[t.tobacco]:"種類不明"}</span>${t.covered?'<span class="tag">屋根あり</span>':""}<span class="tag">無料</span>`;
  $("eta").innerHTML=`${mins(t.d*1.3)}分<small>約${Math.round(t.d*1.3)}m</small>`;
- $("start").disabled=false; $("other").disabled=ranked.length<2;
+ $("start").href=mapsURL(t); $("start").removeAttribute("aria-disabled"); $("other").disabled=ranked.length<2;
  const br=bearing(me,t); setBanner(`徒歩${mins(t.d*1.3)}<small>分</small>`,`${DIRS[Math.round(br/45)%8]}の方向・${t.name}`,br);
  map.fitBounds(L.latLngBounds([[me.lat,me.lng],[t.lat,t.lng]]),FIT);
 }
@@ -470,12 +470,10 @@ $("other").onclick=()=>{ follow=true; choice=(choice+1)%Math.min(5,ranked.length
 let dest=lsGet("ippuku-dest",null); // 向かっている喫煙所（着いたら確認する）
 if(dest&&Date.now()-dest.at>36e5) dest=null; // 1時間たったら忘れる
 function setDest(d){ dest=d; lsSet("ippuku-dest",d); }
+// 新しいタブはブロックされることがあるので、普通のリンクとして同じ画面で開く（戻るボタンで帰れる）
+function mapsURL(t){ return `https://www.google.com/maps/dir/?api=1&destination=${t.lat},${t.lng}&travelmode=walking`; }
 $("start").onclick=()=>{
- const t=ranked[choice]; if(!t) return;
- setDest({id:t.id,name:t.name,floor:t.floor,lat:t.lat,lng:t.lng,at:Date.now()});
- const a=document.createElement("a");
- a.href=`https://www.google.com/maps/dir/?api=1&destination=${t.lat},${t.lng}&travelmode=walking`;
- a.target="_blank"; a.rel="noopener"; a.click();
+ const t=ranked[choice]; if(t) setDest({id:t.id,name:t.name,floor:t.floor,lat:t.lat,lng:t.lng,at:Date.now()});
 };
 function checkArrive(){
  if(!dest||!me||!$("arrive").hidden||dist(me,dest)>ARRIVE_M) return;
