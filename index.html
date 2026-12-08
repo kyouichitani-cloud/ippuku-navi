@@ -119,6 +119,15 @@ body{background:var(--bg);color:var(--ink);font-family:var(--body);font-size:15p
 .tools .tool .lock{border-color:#fff}
 .fab{width:52px;height:52px;bottom:22px}
 .fab.on{background:#fff;color:#1a73e8}
+/* ここもあるよ */
+.addbtn{position:absolute;left:12px;bottom:28px;z-index:450;border:0;border-radius:999px;padding:11px 16px;background:#fff;color:#1a73e8;font:700 13px var(--body);box-shadow:0 1px 4px rgb(0 0 0 / .3);cursor:pointer}
+.crosshair{position:absolute;left:50%;top:50%;margin:-44px 0 0 -18px;z-index:460;pointer-events:none}
+.mapbox.adding .tools,.mapbox.adding .addbtn{display:none}
+.crosshair .pin.target{background:#1a73e8}
+.crosshair span{transform:rotate(45deg);font:700 22px/1 var(--body)}
+.field{width:100%;min-width:0;font:16px var(--body);color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:9px 12px}
+.row2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+#sheetAdd{gap:8px}
 @media (prefers-reduced-motion: reduce){.turn svg{transition:none}}
 </style>
 <script>
@@ -142,6 +151,8 @@ body{background:var(--bg);color:var(--ink);font-family:var(--body);font-size:15p
       <button class="tool" id="favBtn" type="button"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.5l2.9 6.1 6.6.8-4.9 4.6 1.3 6.6L12 17.3l-5.9 3.3 1.3-6.6-4.9-4.6 6.6-.8Z"/></svg>お気に入り<span class="lock" data-lock>有料</span></button>
     </div>
     <button class="fab" id="follow" type="button" aria-label="現在地に戻る"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg></button>
+    <button class="addbtn" id="addBtn" type="button">＋ ここもあるよ</button>
+    <div class="crosshair" id="crosshair" hidden><div class="pin target"><span>＋</span></div></div>
   </div>
   <div class="sheet" id="sheetBrowse">
     <div class="dest">
@@ -158,6 +169,21 @@ body{background:var(--bg);color:var(--ink);font-family:var(--body);font-size:15p
     </div>
     <button class="btn primary" id="retry" type="button" hidden>現在地をもう一度取得する</button>
     <button class="ad" id="adSlot" type="button"><span class="adl">広告</span><span><b>一服ナビ プレミアム</b><br><span class="s">種類で絞り込み・雨の日・お気に入り｜<span data-price></span>買い切り</span></span></button>
+  </div>
+  <div class="sheet" id="sheetAdd" hidden>
+    <div class="nm">ここもあるよ</div>
+    <div class="memo">地図を動かして、ピンを喫煙所の場所に合わせてください。</div>
+    <input class="field" id="addName" maxlength="40" placeholder="名前（例：○○ビル1Fの喫煙所）">
+    <input class="field" id="addMemo" maxlength="80" placeholder="メモ（目印・使える時間など）">
+    <div class="row2">
+      <select class="field" id="addPlace" aria-label="屋内か屋外か"><option>屋外</option><option>屋内</option></select>
+      <select class="field" id="addTobacco" aria-label="たばこの種類"><option value="">種類は不明</option><option value="both">紙巻きOK</option><option value="heated">加熱式のみ</option></select>
+    </div>
+    <div class="btns">
+      <a class="btn primary" id="addSend">LINEで送る</a>
+      <button class="btn" id="addCancel" type="button">閉じる</button>
+    </div>
+    <button class="btn" id="addCopy" type="button">内容をコピー</button>
   </div>
   <div class="overlay" id="arrive" hidden>
     <div class="card">
@@ -255,7 +281,7 @@ const CURATED=[
 ];
 /* ===== 状態 ===== */
 let me=null, gpsOK=false, spots=[...CURATED], ranked=[], choice=0;
-let follow=true, overpassDone=new Set();
+let follow=true, adding=false, overpassDone=new Set();
 const DIRS=["北","北東","東","南東","南","南西","西","北西"];
 
 /* ===== ユーティリティ ===== */
@@ -335,7 +361,7 @@ box.addEventListener("wheel",()=>setFollow(false),{capture:true,passive:true});
 box.addEventListener("dblclick",()=>setFollow(false),{capture:true});
 $("follow").onclick=()=>{ setFollow(true); if(me) map.setView([me.lat,me.lng],17); };
 // 現在地が使えない時は、地図をタップして出発地点を選べる
-map.on("click",e=>{ if(gpsOK) return; setFollow(true); setMe({lat:e.latlng.lat,lng:e.latlng.lng}); });
+map.on("click",e=>{ if(adding){ map.panTo(e.latlng); return; } if(gpsOK) return; setFollow(true); setMe({lat:e.latlng.lat,lng:e.latlng.lng}); });
 
 function drawMe(){
  if(!me) return;
@@ -345,11 +371,11 @@ function drawMe(){
 const PIN_ICON='<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M2 15h13v4H2zM16.5 15H19v4h-2.5zM20.5 15H23v4h-2.5z"/><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M18 12c0-3-4-2-4-5"/><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M22 12c0-4-4-4-4-7"/></svg>';
 function drawSpots(){
  spotLayer.clearLayers();
- const target=ranked[choice];
+ const target=adding?null:ranked[choice]; // 場所を選ぶ間は目的地を強調しない
  ranked.forEach((s,i)=>{
   const isT=target&&s.id===target.id;
   const m=L.marker([s.lat,s.lng],{title:s.name,icon:L.divIcon({className:"",html:`<div class="pin ${isT?"target":""} ${s.st.cls==="closed"?"closed":""}">${PIN_ICON}</div>`,iconSize:isT?[36,46]:[28,28],iconAnchor:isT?[18,45]:[14,14]}),zIndexOffset:isT?900:0});
-  m.on("click",()=>{ choice=i; showBrowse(); });
+  m.on("click",()=>{ if(adding) return; choice=i; showBrowse(); });
   spotLayer.addLayer(m);
  });
 }
@@ -449,6 +475,7 @@ function rerank(keepId){
 function showBrowse(){
  $("actions").hidden=false; $("retry").hidden=true;
  drawSpots();
+ if(adding) return; // 場所を選んでいる間は、地図や案内を変えない
  const t=ranked[choice];
  if(!t){ $("dName").textContent="近くに見つかりません"; $("dMemo").textContent="3km以内に登録された無料の喫煙所がありません。"; $("eta").textContent="--";
    $("dTags").innerHTML=""; $("start").removeAttribute("href"); $("start").setAttribute("aria-disabled","true"); $("other").disabled=true; setBanner("--","近くに喫煙所がありません",0); return; }
@@ -484,6 +511,68 @@ function checkArrive(){
 $("ok").onclick=()=>{ $("arrive").hidden=true; setDest(null); toast("おつかれさまです。一服どうぞ"); };
 $("ng").onclick=()=>{ $("arrive").hidden=true; const d=dest; setDest(null); hideSpot(d.id);
  toast("「"+d.name+"」を30日間出さないようにしました。次の候補を出します"); rerank(); };
+
+/* ===== ここもあるよ（届いた内容を spots.txt に貼ると、みんなの地図に出る） ===== */
+let bannerBefore=null;
+function setAdding(on){
+ adding=on;
+ document.querySelector(".mapbox").classList.toggle("adding",on);
+ $("sheetAdd").hidden=!on; $("sheetBrowse").hidden=on; $("crosshair").hidden=!on;
+ map.invalidateSize({pan:false});
+ drawSpots();
+}
+$("addBtn").onclick=()=>{
+ bannerBefore=[$("bMain").innerHTML,$("bSub").textContent];
+ // 現在地を追っていた時は現在地から。地図を動かして見ていた時は、見ている場所から
+ const start=follow&&me?L.latLng(me.lat,me.lng):map.getCenter();
+ setAdding(true); setFollow(false);
+ map.setView(start,18,{animate:false});
+ setBanner("場所を選ぶ","地図を動かしてピンを合わせる",0);
+};
+$("addCancel").onclick=()=>{
+ setAdding(false); setFollow(true);
+ setBanner(bannerBefore[0],bannerBefore[1],0);
+ if(me) rerank();
+};
+function addMessage(){
+ const c=map.getCenter(), clean=v=>v.replace(/\s+/g," ").trim();
+ const s={name:clean($("addName").value)||"喫煙所",lat:+c.lat.toFixed(6),lng:+c.lng.toFixed(6),
+  place:$("addPlace").value,tobacco:$("addTobacco").value||null,memo:clean($("addMemo").value)};
+ return `【一服ナビ】ここもあるよ
+名前：${s.name}
+場所：${s.place}${s.tobacco?"／"+TYPE_LABEL[s.tobacco]:""}
+メモ：${s.memo||"なし"}
+地図：https://www.google.com/maps?q=${s.lat},${s.lng}
+
+追加用（この1行を spots.txt に貼る）
+${JSON.stringify(s)}`;
+}
+$("addSend").href="https://line.me/R/share";
+$("addSend").onclick=()=>{ $("addSend").href="https://line.me/R/share?text="+encodeURIComponent(addMessage()); };
+$("addCopy").onclick=async()=>{ try{ await navigator.clipboard.writeText(addMessage()); toast("コピーしました"); }
+  catch(e){ toast("コピーできませんでした。LINEで送ってください"); } };
+
+// 自分たちで追加した喫煙所（spots.txt に1行1件）
+async function loadOurSpots(){
+ let text=null;
+ for(const u of ["spots.txt","https://raw.githubusercontent.com/kyouichitani-cloud/ippuku-navi/main/spots.txt"]){
+  try{ const r=await fetch(u,{cache:"no-cache"}); if(r.ok){ text=await r.text(); break; } }catch(e){}
+ }
+ if(!text) return;
+ let added=0;
+ for(let line of text.split("\n")){
+  line=line.trim().replace(/,$/,""); if(!line.startsWith("{")) continue;
+  try{
+   const r=JSON.parse(line), lat=Number(r.lat), lng=Number(r.lng); if(!isFinite(lat)||!isFinite(lng)) continue;
+   const s={id:"u-"+lat+","+lng,name:String(r.name||"喫煙所"),lat,lng,place:String(r.place||"屋外"),floor:String(r.floor||"地上"),
+     memo:String(r.memo||"追加された喫煙所"),tobacco:r.tobacco==="both"||r.tobacco==="heated"?r.tobacco:null,covered:r.place==="屋内"||!!r.covered,hours:null};
+   if(spots.some(x=>x.id===s.id)) continue;
+   spots=spots.filter(x=>x.id.startsWith("c-")||x.id.startsWith("u-")||dist(x,s)>=35); // 同じ場所の自動データより優先
+   spots.push(s); added++;
+  }catch(e){ console.warn("spots.txt の読めない行:",line); }
+ }
+ if(added&&me) rerank(ranked[choice]?.id);
+}
 
 /* ===== プレミアム機能 ===== */
 function applyPremiumUI(){
@@ -586,6 +675,7 @@ function startWatch(){
  watchId=navigator.geolocation.watchPosition(onPosition,onPositionError,
   {enableHighAccuracy:precise,maximumAge:precise?3000:60000,timeout:15000});
 }
+loadOurSpots();
 if("geolocation" in navigator) startWatch(); else noLocation(false);
 $("follow").classList.add("on");
 </script>
