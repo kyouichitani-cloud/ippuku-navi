@@ -40,7 +40,7 @@ body{background:var(--bg);color:var(--ink);font-family:var(--body);font-size:15p
 .b-main small{font-size:15px;margin-left:2px}
 .b-sub{font-size:14px;opacity:.85;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
-.mapbox{flex:1;position:relative;min-height:0}
+.mapbox{flex:1;position:relative;min-height:0;container-type:size}
 #map{position:absolute;inset:0;background:var(--bg);z-index:0}
 .chips{position:absolute;top:10px;left:0;right:0;display:flex;gap:6px;overflow-x:auto;padding:0 16px 4px;z-index:450;scrollbar-width:none}
 .chip{flex:none;border:1px solid var(--line);background:var(--surface);color:var(--ink);font:500 12px var(--body);padding:5px 11px;border-radius:999px;cursor:pointer;box-shadow:0 1px 3px rgb(0 0 0 / .15)}
@@ -119,6 +119,7 @@ body{background:var(--bg);color:var(--ink);font-family:var(--body);font-size:15p
 .tools .tool .lock{border-color:#fff}
 .fab{width:52px;height:52px;bottom:22px}
 .fab.on{background:#fff;color:#1a73e8}
+@container (max-height:320px){ .tools{flex-direction:row;top:10px;right:10px} .tools .tool{width:46px;height:46px} }
 /* ここもあるよ */
 .addbtn{position:absolute;left:12px;bottom:28px;z-index:450;border:0;border-radius:999px;padding:11px 16px;background:#fff;color:#1a73e8;font:700 13px var(--body);box-shadow:0 1px 4px rgb(0 0 0 / .3);cursor:pointer}
 .crosshair{position:absolute;left:50%;top:50%;margin:-44px 0 0 -18px;z-index:460;pointer-events:none}
@@ -281,6 +282,7 @@ const CURATED=[
 /* ===== 状態 ===== */
 let me=null, gpsOK=false, spots=[...CURATED], ranked=[], choice=0;
 let follow=true, adding=false, overpassDone=new Set();
+let picked=null; // 自分で選んだ喫煙所のid（null の間は、いつも一番近いのを出す）
 const DIRS=["北","北東","東","南東","南","南西","西","北西"];
 
 /* ===== ユーティリティ ===== */
@@ -368,15 +370,25 @@ function drawMe(){
  else meMarker.setLatLng([me.lat,me.lng]);
 }
 const PIN_ICON='<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M2 15h13v4H2zM16.5 15H19v4h-2.5zM20.5 15H23v4h-2.5z"/><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M18 12c0-3-4-2-4-5"/><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M22 12c0-4-4-4-4-7"/></svg>';
+function visibleSpots(){ const hid=hiddenIds(); return spots.filter(s=>!hid.includes(s.id)&&typeOK(s)); }
+function withInfo(s,now=new Date()){ return {...s,d:dist(me,s),st:status(s,now)}; }
 function drawSpots(){
  spotLayer.clearLayers();
  const target=adding?null:ranked[choice]; // 場所を選ぶ間は目的地を強調しない
- ranked.forEach((s,i)=>{
+ const list=visibleSpots(), now=new Date();
+ if(target&&!list.some(s=>s.id===target.id)) list.push(target);
+ list.forEach(s=>{
   const isT=target&&s.id===target.id;
-  const m=L.marker([s.lat,s.lng],{title:s.name,icon:L.divIcon({className:"",html:`<div class="pin ${isT?"target":""} ${s.st.cls==="closed"?"closed":""}">${PIN_ICON}</div>`,iconSize:isT?[36,46]:[28,28],iconAnchor:isT?[18,45]:[14,14]}),zIndexOffset:isT?900:0});
-  m.on("click",()=>{ if(adding) return; choice=i; showBrowse(); });
+  const m=L.marker([s.lat,s.lng],{title:s.name,icon:L.divIcon({className:"",html:`<div class="pin ${isT?"target":""} ${status(s,now).cls==="closed"?"closed":""}">${PIN_ICON}</div>`,iconSize:isT?[36,46]:[28,28],iconAnchor:isT?[18,45]:[14,14]}),zIndexOffset:isT?900:0});
+  m.on("click",()=>{ if(!adding&&me) pick(s); });
   spotLayer.addLayer(m);
  });
+}
+function pick(s){
+ if(!spots.some(x=>x.id===s.id)) spots.push(s);
+ let i=ranked.findIndex(r=>r.id===s.id);
+ if(i<0){ ranked.push(withInfo(s)); i=ranked.length-1; }
+ choice=i; picked=s.id; showBrowse();
 }
 /* ===== データ ===== */
 // 重複チェックして追加（手入力データを優先。種類の情報だけもらう）
@@ -404,7 +416,7 @@ async function loadTiles(p){
    jobs.push(getJSON("tiles/"+k+".json").then(recs=>{ if(!recs){ tilesLoaded.delete(k); return; }
      for(const r of recs){ const s={...r, hours:r.oh==="24/7"?[[0,1440]]:null, ohText:r.oh&&r.oh!=="24/7"?r.oh:null}; delete s.oh; if(addSpot(s)) added++; } })); }
  await Promise.all(jobs);
- if(added&&me) rerank(ranked[choice]?.id);
+ if(added) rerank();
  return true;
 }
 // 周りのデータを読む：自前データがあればそれを使い、なければOpenStreetMapに直接聞く
@@ -436,15 +448,12 @@ async function loadOSM(p,radius=SEARCH_RADIUS){
   }
   const near=spots.filter(x=>dist(x,p)<radius).length;
   if(near<3&&radius<3000){ loadOSM(p,3000); } // 少なければ範囲を広げる
-  if(added&&me&&dist(me,p)<radius) rerank(ranked[choice]?.id);
+  if(added&&me&&dist(me,p)<radius) rerank();
  }catch(e){ /* 取れなくても手入力データで動く */ }
 }
 // 地図を動かしたら、そのエリアの喫煙所も読み込む（ピンだけ増やす）
-map.on("moveend",()=>{ if(follow) return; const c=map.getCenter(); loadArea({lat:c.lat,lng:c.lng}).then(()=>drawAll()); });
+map.on("moveend",()=>{ if(follow) return; const c=map.getCenter(); loadArea({lat:c.lat,lng:c.lng}).then(()=>drawSpots()); });
 const FIT={maxZoom:18,paddingTopLeft:[40,70],paddingBottomRight:[95,45]};
-function drawAll(){ if(!me) return; const hid=hiddenIds(), now=new Date(); const keep=ranked[choice]?.id;
- const extra=spots.filter(s=>!hid.includes(s.id)&&typeOK(s)&&!ranked.some(r=>r.id===s.id)).map(s=>({...s,d:dist(me,s),st:status(s,now)}));
- ranked=ranked.concat(extra).sort(sorter); choice=Math.max(0,ranked.findIndex(r=>r.id===keep)); drawSpots(); }
 
 /* ===== たばこの種類 ===== */
 // "both"=紙巻きOK（加熱式も可） / "heated"=加熱式のみ / null=不明
@@ -460,14 +469,14 @@ const TYPE_LABEL={both:"紙巻きOK",heated:"加熱式のみ"};
 function typeRank(s){ if(tobaccoMode==="paper") return s.tobacco==="both"?0:1; if(tobaccoMode==="heated") return s.tobacco==="heated"?0:1; return 0; }
 function typeOK(s){ return !(tobaccoMode==="paper"&&s.tobacco==="heated"); }
 function sorter(a,b){ return (a.st.cls==="closed")-(b.st.cls==="closed") || typeRank(a)-typeRank(b) || (rain?(!a.covered)-(!b.covered):0) || a.d-b.d; }
-function rerank(keepId){
- if(!me) return;
- const hid=hiddenIds(), now=new Date();
- ranked=spots.filter(s=>!hid.includes(s.id)&&typeOK(s)).map(s=>({...s,d:dist(me,s),st:status(s,now)}))
-  .filter(s=>s.d<3000).sort(sorter);
- choice=keepId?Math.max(0,ranked.findIndex(s=>s.id===keepId)):0;
+function rerank(){
+ if(!me){ drawSpots(); return; }
+ const now=new Date();
+ ranked=visibleSpots().map(s=>withInfo(s,now)).filter(s=>s.d<3000).sort(sorter);
+ let i=ranked.findIndex(s=>s.id===picked);
+ if(picked&&i<0){ const s=spots.find(x=>x.id===picked); if(s){ ranked.push(withInfo(s,now)); i=ranked.length-1; } } // 遠くを選んでいても外さない
+ choice=Math.max(0,i);
  showBrowse();
- if(!follow) drawAll(); // 遠くを見ている時は、そのあたりのピンも残す
 }
 
 /* ===== 画面：探す ===== */
@@ -478,19 +487,20 @@ function showBrowse(){
  const t=ranked[choice];
  if(!t){ $("dName").textContent="近くに見つかりません"; $("dMemo").textContent="3km以内に登録された無料の喫煙所がありません。"; $("eta").textContent="--";
    $("dTags").innerHTML=""; $("start").removeAttribute("href"); $("start").setAttribute("aria-disabled","true"); $("other").disabled=true; setBanner("--","近くに喫煙所がありません",0); return; }
- $("rank").textContent=choice===0?(tobaccoMode==="paper"?"紙巻きが吸える近くの喫煙所":tobaccoMode==="heated"?"加熱式エリア優先":rain?"雨でも濡れにくい近くの喫煙所":"いちばん近い無料喫煙所"):`候補 ${choice+1}件目`;
+ $("rank").textContent=choice===0?(tobaccoMode==="paper"?"紙巻きが吸える近くの喫煙所":tobaccoMode==="heated"?"加熱式エリア優先":rain?"雨でも濡れにくい近くの喫煙所":"いちばん近い無料喫煙所"):choice<5?`候補 ${choice+1}件目`:"選んだ喫煙所";
  $("favToggle").setAttribute("aria-pressed",String(favs.some(f=>f.id===t.id)));
  $("dName").textContent=t.name; $("dMemo").textContent=t.memo;
  $("dTags").innerHTML=`<span class="tag ${t.st.cls}">${esc(t.st.text)}</span><span class="tag">${esc(t.place)}</span><span class="tag">${esc(t.floor)}</span><span class="tag">${t.tobacco?TYPE_LABEL[t.tobacco]:"種類不明"}</span>${t.covered?'<span class="tag">屋根あり</span>':""}<span class="tag">無料</span>`;
  $("eta").innerHTML=`${mins(t.d*1.3)}分<small>約${Math.round(t.d*1.3)}m</small>`;
  $("start").href=mapsURL(t); $("start").removeAttribute("aria-disabled"); $("other").disabled=ranked.length<2;
  const br=bearing(me,t); setBanner(`徒歩${mins(t.d*1.3)}<small>分</small>`,`${DIRS[Math.round(br/45)%8]}の方向・${t.name}`,br);
+ map.invalidateSize({pan:false}); // 下の欄の高さが変わると地図の大きさも変わるので、測り直してから合わせる
  if(follow) map.fitBounds(L.latLngBounds([[me.lat,me.lng],[t.lat,t.lng]]),FIT);
 }
 function bearing(a,b){const r=Math.PI/180;const y=Math.sin((b.lng-a.lng)*r)*Math.cos(b.lat*r);
  const x=Math.cos(a.lat*r)*Math.sin(b.lat*r)-Math.sin(a.lat*r)*Math.cos(b.lat*r)*Math.cos((b.lng-a.lng)*r);return (Math.atan2(y,x)/r+360)%360;}
 function setBanner(main,sub,rot){ $("bMain").innerHTML=main; $("bSub").textContent=sub; $("turnIcon").style.transform=`rotate(${rot||0}deg)`; }
-$("other").onclick=()=>{ setFollow(true); choice=(choice+1)%Math.min(5,ranked.length); showBrowse(); };
+$("other").onclick=()=>{ setFollow(true); choice=choice+1<Math.min(5,ranked.length)?choice+1:0; picked=choice?ranked[choice].id:null; showBrowse(); };
 
 /* ===== ナビはGoogleマップに任せる ===== */
 // 出発地を指定しないと、Googleマップ側の現在地からの徒歩ルートになる
@@ -503,12 +513,12 @@ $("start").onclick=()=>{
  const t=ranked[choice]; if(t) setDest({id:t.id,name:t.name,floor:t.floor,lat:t.lat,lng:t.lng,at:Date.now()});
 };
 function checkArrive(){
- if(!dest||!me||!$("arrive").hidden||dist(me,dest)>ARRIVE_M) return;
+ if(!dest||!me||!$("arrive").hidden||Date.now()-dest.at>36e5||dist(me,dest)>ARRIVE_M) return;
  $("arriveText").textContent=`${dest.name}（${dest.floor}）の近くに着きました。喫煙所はありましたか？`;
  $("arrive").hidden=false;
 }
 $("ok").onclick=()=>{ $("arrive").hidden=true; setDest(null); toast("おつかれさまです。一服どうぞ"); };
-$("ng").onclick=()=>{ $("arrive").hidden=true; const d=dest; setDest(null); hideSpot(d.id);
+$("ng").onclick=()=>{ $("arrive").hidden=true; const d=dest; setDest(null); hideSpot(d.id); picked=null;
  toast("「"+d.name+"」を30日間出さないようにしました。次の候補を出します"); rerank(); };
 
 /* ===== ここもあるよ（届いた内容を spots.txt に貼ると、みんなの地図に出る） ===== */
@@ -560,8 +570,9 @@ $("addSend").onclick=async()=>{
  const b=$("addSend"); b.disabled=true; b.textContent="送っています…";
  try{
   // フォーム側の返事は読めないので、通信できたら送れたとみなす
-  await fetch(to.url,{method:"POST",mode:"no-cors",body:new URLSearchParams({[to.key]:addMessage()})});
-  $("addName").value=""; $("addMemo").value=""; $("addCancel").click();
+  const ctl=new AbortController(); setTimeout(()=>ctl.abort(),15000);
+  await fetch(to.url,{method:"POST",mode:"no-cors",body:new URLSearchParams({[to.key]:addMessage()}),signal:ctl.signal});
+  $("addName").value=""; $("addMemo").value=""; if(adding) $("addCancel").click();
   toast("送りました。ありがとうございます！");
  }catch(e){ toast("送れませんでした。電波の良い場所でもう一度試してください"); }
  b.disabled=false; b.textContent="送る";
@@ -586,7 +597,7 @@ async function loadOurSpots(){
    spots.push(s); added++;
   }catch(e){ console.warn("spots.txt の読めない行:",line); }
  }
- if(added&&me) rerank(ranked[choice]?.id);
+ if(added) rerank();
 }
 
 /* ===== プレミアム機能 ===== */
@@ -604,13 +615,13 @@ $("buy").onclick=()=>{
  location.href=PAYMENT_LINK;
 };
 $("rainBtn").onclick=()=>{ if(!needPremium()) return; rain=!rain; $("rainBtn").setAttribute("aria-pressed",String(rain));
- toast(rain?"雨の日モード：屋根のある喫煙所を優先します":"雨の日モードをオフにしました"); rerank(); };
+ toast(rain?"雨の日モード：屋根のある喫煙所を優先します":"雨の日モードをオフにしました"); picked=null; rerank(); };
 $("typeBtn").onclick=()=>{ if(!needPremium()) return;
  tobaccoMode={all:"paper",paper:"heated",heated:"all"}[tobaccoMode];
  $("typeLbl").textContent={all:"種類",paper:"紙巻き",heated:"加熱式"}[tobaccoMode];
  $("typeBtn").setAttribute("aria-pressed",String(tobaccoMode!=="all"));
  toast({all:"すべての喫煙所を出します",paper:"紙巻きが吸える場所を優先（加熱式専用は外します）",heated:"加熱式専用エリアを優先して出します"}[tobaccoMode]);
- rerank(); };
+ picked=null; rerank(); };
 $("favToggle").onclick=()=>{ if(!needPremium()) return; const t=ranked[choice]; if(!t) return;
  const i=favs.findIndex(f=>f.id===t.id);
  if(i>=0){ favs.splice(i,1); toast("お気に入りから外しました"); }
@@ -620,15 +631,9 @@ $("favBtn").onclick=()=>{ if(!needPremium()) return;
  const list=$("favList");
  if(!favs.length) list.innerHTML='<p style="padding:14px 2px;margin:0;color:var(--muted);font-size:14px">まだありません。喫煙所の名前の横の星を押すと追加できます。</p>';
  else list.innerHTML=favs.map((f,i)=>`<button class="fav-row" type="button" data-i="${i}"><span><b>${esc(f.name)}</b><br><span>${esc(f.floor)}・${esc(f.memo)}</span></span><span class="d">${me?mins(dist(me,f)*1.3)+"分":""}</span></button>`).join("");
- list.querySelectorAll(".fav-row").forEach(b=>b.onclick=()=>{ const f=favs[b.dataset.i]; $("favSheet").hidden=true; selectSpot(f); });
+ list.querySelectorAll(".fav-row").forEach(b=>b.onclick=()=>{ $("favSheet").hidden=true; if(!me){ toast("現在地が分かってから使えます"); return; } setFollow(true); pick(favs[b.dataset.i]); });
  $("favSheet").hidden=false; };
 $("favClose").onclick=()=>{$("favSheet").hidden=true;};
-function selectSpot(f){
- if(!spots.some(s=>s.id===f.id)) spots.push(f);
- let i=ranked.findIndex(s=>s.id===f.id);
- if(i<0){ ranked.unshift({...f,d:dist(me,f),st:status(f)}); i=0; }
- choice=i; setFollow(true); showBrowse();
-}
 applyPremiumUI();
 if(window.__justUnlocked) setTimeout(()=>toast("プレミアムが使えるようになりました。ありがとうございます"),800);
 
@@ -641,7 +646,7 @@ $("ageNo").onclick=()=>{ $("ageText").textContent="申し訳ありません。20
 let rankedAt=null; // 最後に並べ替えた場所
 function setMe(p){
  me=p; drawMe(); loadArea(p);
- if(!gpsOK||!rankedAt||!ranked.length||dist(rankedAt,p)>80){ rankedAt=p; rerank(gpsOK&&choice>0?ranked[choice]?.id:undefined); } // 選んだ候補は変えない
+ if(!gpsOK||!rankedAt||!ranked.length||dist(rankedAt,p)>80){ rankedAt=p; rerank(); }
  checkArrive();
 }
 // LINE・Instagramなど、アプリの中のブラウザかどうか
@@ -660,7 +665,7 @@ function howToAllow(){
 }
 function noLocation(denied){
  if(gpsOK||me) return;
- setBanner("現在地が不明","地図をタップしても探せます",0);
+ if(adding) bannerBefore=["現在地が不明","地図をタップしても探せます"]; else setBanner("現在地が不明","地図をタップしても探せます",0);
  $("rank").textContent="現在地が使えません";
  $("dName").textContent=denied?"位置情報がオフです":"現在地を取得できません";
  $("dMemo").textContent=denied?howToAllow():"電波の良い場所で、もう一度試してください。";
@@ -669,6 +674,8 @@ function noLocation(denied){
  if(IN_APP) $("inApp").hidden=false;
 }
 $("retry").onclick=()=>location.reload();
+
+document.addEventListener("visibilitychange",()=>{ if(!document.hidden&&me&&!adding) rerank(); });
 
 let watchId=null, precise=true;
 function onPosition(pos){
