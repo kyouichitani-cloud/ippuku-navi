@@ -124,7 +124,7 @@ body{background:var(--bg);color:var(--ink);font-family:var(--body);font-size:15p
 <script>
 // LINEの中で開いた時は、SafariやChromeで開き直す（LINE公式の openExternalBrowser を使う）
 (function(){ if(!/\bLine\//i.test(navigator.userAgent)) return; const u=new URL(location.href);
-  if(u.searchParams.has("openExternalBrowser")) return; // 付けても切り替わらない時にくり返さない
+  if(u.searchParams.get("openExternalBrowser")==="1") return; // 付けても切り替わらない時にくり返さない
   u.searchParams.set("openExternalBrowser","1"); location.replace(u.href); })();
 </script>
 </head>
@@ -154,20 +154,10 @@ body{background:var(--bg);color:var(--ink);font-family:var(--body);font-size:15p
     <div class="memo" id="dMemo"></div>
     <div class="tags" id="dTags"></div>
     <div class="btns">
-      <button class="btn primary" id="start" type="button" disabled>ナビ開始</button>
+      <button class="btn primary" id="start" type="button" disabled>Googleマップでナビ</button>
       <button class="btn" id="other" type="button" disabled>次の候補</button>
     </div>
     <button class="ad" id="adSlot" type="button"><span class="adl">広告</span><span><b>一服ナビ プレミアム</b><br><span class="s">種類で絞り込み・雨の日・お気に入り｜<span data-price></span>買い切り</span></span></button>
-  </div>
-  <div class="sheet" id="sheetNav" hidden>
-    <div class="nav-row">
-      <div><div class="k">到着まで</div><div class="big" id="navEta">--</div></div>
-      <div style="text-align:right;min-width:0"><div class="k">目的地</div><div style="font-weight:700;font-size:14px" id="navName">--</div></div>
-    </div>
-    <div class="btns">
-      <button class="btn" id="sim" type="button" hidden>歩くシミュレーション</button>
-      <button class="btn stop" id="stop" type="button">終了</button>
-    </div>
   </div>
   <div class="overlay" id="arrive" hidden>
     <div class="card">
@@ -232,11 +222,9 @@ body{background:var(--bg);color:var(--ink);font-family:var(--body);font-size:15p
 <script src="https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.1.3/leaflet-maplibre-gl.js"></script>
 <script>
 /* ===== 設定 ===== */
-const ROUTER="https://routing.openstreetmap.de/routed-foot/route/v1/driving/"; // 徒歩ルート（OSRM / FOSSGIS）
-const OVERPASS_SERVERS=["https://overpass-api.de/api/interpreter","https://overpass.private.coffee/api/interpreter","https://overpass.kumi.systems/api/interpreter"]; // OpenStreetMapの喫煙所データ
+const OVERPASS_SERVERS=["https://overpass.private.coffee/api/interpreter","https://overpass.kumi.systems/api/interpreter"]; // OpenStreetMapの喫煙所データ
 const SEARCH_RADIUS=1500;   // m：この範囲の喫煙所を探す
-const ARRIVE_M=25;          // m：ここまで近づいたら到着
-const OFFROUTE_M=40;        // m：ルートからこれ以上離れたら再検索
+const ARRIVE_M=30;          // m：ここまで近づいたら「ありましたか？」と聞く
 const WALK_MPS=1.25;        // 徒歩の速さ（m/秒 ≒ 時速4.5km）
 
 /* ===== プレミアム（買い切り） ===== */
@@ -275,9 +263,7 @@ const DEMO_PLACES=[
 
 /* ===== 状態 ===== */
 let me=null, gpsOK=false, spots=[...CURATED], ranked=[], choice=0;
-let mode="browse"; // browse | nav
-let route=null;    // {coords:[[lat,lng]...], cum:[m...], steps:[{at,text,mod,type}], total}
-let follow=true, lastReroute=0, simTimer=null, wakeLock=null, overpassDone=new Set();
+let follow=true, overpassDone=new Set();
 const DIRS=["北","北東","東","南東","南","南西","西","北西"];
 
 /* ===== ユーティリティ ===== */
@@ -347,10 +333,10 @@ function fallbackMap(){ // 上の地図が使えない端末では、国土地�
  }catch(e){ try{ layer?.remove(); }catch(_){} fallbackMap(); }
 })();
 const spotLayer=L.layerGroup().addTo(map);
-let routeLine=null, routeCasing=null, meMarker=null;
+let meMarker=null;
 map.on("dragstart",()=>{follow=false;$("follow").classList.remove("on");});
 $("follow").onclick=()=>{follow=true;$("follow").classList.add("on");if(me)map.panTo([me.lat,me.lng]);};
-map.on("click",e=>{ if(gpsOK||simTimer) return; setMe({lat:e.latlng.lat,lng:e.latlng.lng}); }); // デモ時のみ：タップで現在地を移動
+map.on("click",e=>{ if(gpsOK) return; setMe({lat:e.latlng.lat,lng:e.latlng.lng}); }); // デモ時のみ：タップで現在地を移動
 
 function drawMe(){
  if(!me) return;
@@ -364,17 +350,10 @@ function drawSpots(){
  ranked.forEach((s,i)=>{
   const isT=target&&s.id===target.id;
   const m=L.marker([s.lat,s.lng],{title:s.name,icon:L.divIcon({className:"",html:`<div class="pin ${isT?"target":""} ${s.st.cls==="closed"?"closed":""}">${PIN_ICON}</div>`,iconSize:isT?[36,46]:[28,28],iconAnchor:isT?[18,45]:[14,14]}),zIndexOffset:isT?900:0});
-  m.on("click",()=>{ if(mode!=="browse")return; choice=i; showBrowse(); });
+  m.on("click",()=>{ choice=i; showBrowse(); });
   spotLayer.addLayer(m);
  });
 }
-function drawRoute(){
- if(routeLine){map.removeLayer(routeLine);map.removeLayer(routeCasing);routeLine=routeCasing=null;}
- if(!route) return;
- routeCasing=L.polyline(route.coords,{color:"#1558d6",weight:10}).addTo(map);
- routeLine=L.polyline(route.coords,{color:"#4c8bf5",weight:6}).addTo(map);
-}
-
 /* ===== データ ===== */
 // 重複チェックして追加（手入力データを優先。種類の情報だけもらう）
 function addSpot(s){
@@ -401,7 +380,7 @@ async function loadTiles(p){
    jobs.push(getJSON("tiles/"+k+".json").then(recs=>{ if(!recs){ tilesLoaded.delete(k); return; }
      for(const r of recs){ const s={...r, hours:r.oh==="24/7"?[[0,1440]]:null, ohText:r.oh&&r.oh!=="24/7"?r.oh:null}; delete s.oh; if(addSpot(s)) added++; } })); }
  await Promise.all(jobs);
- if(added&&mode==="browse"&&me) rerank(ranked[choice]?.id);
+ if(added&&me) rerank(ranked[choice]?.id);
  return true;
 }
 // 周りのデータを読む：自前データがあればそれを使い、なければOpenStreetMapに直接聞く
@@ -433,11 +412,11 @@ async function loadOSM(p,radius=SEARCH_RADIUS){
   }
   const near=spots.filter(x=>dist(x,p)<radius).length;
   if(near<3&&radius<3000){ loadOSM(p,3000); } // 少なければ範囲を広げる
-  if(added&&mode==="browse"&&me&&dist(me,p)<radius) rerank(ranked[choice]?.id);
+  if(added&&me&&dist(me,p)<radius) rerank(ranked[choice]?.id);
  }catch(e){ /* 取れなくても手入力データで動く */ }
 }
 // 地図を動かしたら、そのエリアの喫煙所も読み込む（ピンだけ増やす）
-map.on("moveend",()=>{ if(mode!=="browse"||follow) return; const c=map.getCenter(); loadArea({lat:c.lat,lng:c.lng}).then(()=>drawAll()); });
+map.on("moveend",()=>{ if(follow) return; const c=map.getCenter(); loadArea({lat:c.lat,lng:c.lng}).then(()=>drawAll()); });
 const FIT={maxZoom:18,paddingTopLeft:[40,70],paddingBottomRight:[95,45]};
 function drawAll(){ if(!me) return; const hid=hiddenIds(), now=new Date(); const keep=ranked[choice]?.id;
  const extra=spots.filter(s=>!hid.includes(s.id)&&typeOK(s)&&!ranked.some(r=>r.id===s.id)).map(s=>({...s,d:dist(me,s),st:status(s,now)}));
@@ -467,8 +446,7 @@ function rerank(keepId){
 }
 
 /* ===== 画面：探す ===== */
-async function showBrowse(){
- mode="browse"; $("sheetBrowse").hidden=false; $("sheetNav").hidden=true;
+function showBrowse(){
  drawSpots();
  const t=ranked[choice];
  if(!t){ $("dName").textContent="近くに見つかりません"; $("dMemo").textContent="3km以内に登録された無料の喫煙所がありません。"; $("eta").textContent="--";
@@ -480,103 +458,33 @@ async function showBrowse(){
  $("eta").innerHTML=`${mins(t.d*1.3)}分<small>約${Math.round(t.d*1.3)}m</small>`;
  $("start").disabled=false; $("other").disabled=ranked.length<2;
  const br=bearing(me,t); setBanner(`徒歩${mins(t.d*1.3)}<small>分</small>`,`${DIRS[Math.round(br/45)%8]}の方向・${t.name}`,br);
- // 実際の道でルートを引いておく（プレビュー）
- const r=await fetchRoute(me,t); if(mode!=="browse"||ranked[choice]!==t) return;
- if(r){ route=r; drawRoute(); $("eta").innerHTML=`${mins(r.total)}分<small>${Math.round(r.total)}m</small>`;
-   setBanner(`徒歩${mins(r.total)}<small>分</small>`,`${Math.round(r.total)}m・${t.name}`,br);
-   map.fitBounds(L.latLngBounds(r.coords),FIT); }
- else { route=null; drawRoute(); map.fitBounds(L.latLngBounds([[me.lat,me.lng],[t.lat,t.lng]]),FIT); }
+ map.fitBounds(L.latLngBounds([[me.lat,me.lng],[t.lat,t.lng]]),FIT);
 }
 function bearing(a,b){const r=Math.PI/180;const y=Math.sin((b.lng-a.lng)*r)*Math.cos(b.lat*r);
  const x=Math.cos(a.lat*r)*Math.sin(b.lat*r)-Math.sin(a.lat*r)*Math.cos(b.lat*r)*Math.cos((b.lng-a.lng)*r);return (Math.atan2(y,x)/r+360)%360;}
 function setBanner(main,sub,rot){ $("bMain").innerHTML=main; $("bSub").textContent=sub; $("turnIcon").style.transform=`rotate(${rot||0}deg)`; }
 $("other").onclick=()=>{ follow=true; choice=(choice+1)%Math.min(5,ranked.length); showBrowse(); };
 
-/* ===== ルート検索（道に沿った徒歩ルート） ===== */
-const MOD={"left":["左折",-90],"right":["右折",90],"slight left":["斜め左",-45],"slight right":["斜め右",45],
- "sharp left":["大きく左",-135],"sharp right":["大きく右",135],"straight":["直進",0],"uturn":["Uターン",180]};
-async function fetchRoute(a,b){
- try{
-  const url=`${ROUTER}${a.lng},${a.lat};${b.lng},${b.lat}?overview=full&geometries=geojson&steps=true`;
-  const res=await fetch(url); if(!res.ok) throw 0; const j=await res.json(); const R=j.routes&&j.routes[0]; if(!R) throw 0;
-  const coords=R.geometry.coordinates.map(c=>[c[1],c[0]]);
-  const cum=[0]; for(let i=1;i<coords.length;i++) cum.push(cum[i-1]+dist({lat:coords[i-1][0],lng:coords[i-1][1]},{lat:coords[i][0],lng:coords[i][1]}));
-  const steps=[];
-  R.legs[0].steps.forEach(s=>{
-   const loc={lat:s.maneuver.location[1],lng:s.maneuver.location[0]};
-   const type=s.maneuver.type, mod=s.maneuver.modifier||"straight";
-   if(type==="depart") return;
-   let [txt,rot]=MOD[mod]||["直進",0];
-   if(type==="arrive"){txt="到着";rot=0;}
-   else if(["continue","new name"].includes(type)&&(mod==="straight"||mod.startsWith("slight"))) return; // ほぼまっすぐは案内しない
-   steps.push({at:alongOf(coords,cum,loc),text:txt,rot,name:s.name||"",type});
-  });
-  if(!steps.length||steps[steps.length-1].type!=="arrive") steps.push({at:cum[cum.length-1],text:"到着",rot:0,type:"arrive"});
-  return {coords,cum,steps,total:cum[cum.length-1],dest:b};
- }catch(e){ return null; }
-}
-// ルート上のどこにいるか（距離）とルートからのズレ
-function project(coords,cum,p){
- const k=Math.cos(p.lat*Math.PI/180)*111320, ky=110950; let best={off:1e9,at:0};
- for(let i=1;i<coords.length;i++){
-  const ax=(coords[i-1][1]-p.lng)*k, ay=(coords[i-1][0]-p.lat)*ky, bx=(coords[i][1]-p.lng)*k, by=(coords[i][0]-p.lat)*ky;
-  const dx=bx-ax, dy=by-ay, L2=dx*dx+dy*dy; let t=L2?-(ax*dx+ay*dy)/L2:0; t=Math.max(0,Math.min(1,t));
-  const px=ax+dx*t, py=ay+dy*t, off=Math.hypot(px,py);
-  if(off<best.off) best={off,at:cum[i-1]+Math.sqrt(L2)*t};
- }
- return best;
-}
-function alongOf(coords,cum,p){return project(coords,cum,p).at;}
-function pointAt(s){ // ルート上の距離sの地点（シミュレーション用）
- const c=route.coords, cum=route.cum; s=Math.min(s,route.total);
- for(let i=1;i<c.length;i++) if(cum[i]>=s){const f=(s-cum[i-1])/((cum[i]-cum[i-1])||1);return {lat:c[i-1][0]+(c[i][0]-c[i-1][0])*f,lng:c[i-1][1]+(c[i][1]-c[i-1][1])*f};}
- return {lat:c[c.length-1][0],lng:c[c.length-1][1]};
-}
-
-/* ===== 画面：ナビ ===== */
-$("start").onclick=async()=>{
+/* ===== ナビはGoogleマップに任せる ===== */
+// 出発地を指定しないと、Googleマップ側の現在地からの徒歩ルートになる
+let dest=lsGet("ippuku-dest",null); // 向かっている喫煙所（着いたら確認する）
+if(dest&&Date.now()-dest.at>36e5) dest=null; // 1時間たったら忘れる
+function setDest(d){ dest=d; lsSet("ippuku-dest",d); }
+$("start").onclick=()=>{
  const t=ranked[choice]; if(!t) return;
- if(!route||route.dest.id!==t.id){ $("start").disabled=true; route=await fetchRoute(me,t); $("start").disabled=false; }
- if(!route){ toast("ルートを取得できませんでした。電波の良い場所でもう一度試してください"); return; }
- mode="nav"; follow=true; $("follow").classList.add("on");
- $("sheetBrowse").hidden=true; $("sheetNav").hidden=false; $("navName").textContent=t.name; $("sim").hidden=gpsOK;
- drawRoute(); drawSpots(); map.setView([me.lat,me.lng],18);
- try{ wakeLock=await navigator.wakeLock?.request("screen"); }catch(e){}
- updateNav();
+ setDest({id:t.id,name:t.name,floor:t.floor,lat:t.lat,lng:t.lng,at:Date.now()});
+ const a=document.createElement("a");
+ a.href=`https://www.google.com/maps/dir/?api=1&destination=${t.lat},${t.lng}&travelmode=walking`;
+ a.target="_blank"; a.rel="noopener"; a.click();
 };
-$("stop").onclick=()=>endNav();
-function endNav(){ stopSim(); mode="browse"; try{wakeLock?.release();}catch(e){} wakeLock=null; rerank(ranked[choice]?.id); }
-let lastBuzz=null;
-async function updateNav(){
- if(mode!=="nav"||!route) return;
- const pr=project(route.coords,route.cum,me);
- // ルートから外れたら再検索
- if(pr.off>OFFROUTE_M&&Date.now()-lastReroute>12000){ lastReroute=Date.now(); toast("ルートを再検索しています");
-   const r=await fetchRoute(me,route.dest); if(r){route=r;drawRoute();} return; }
- const remain=Math.max(0,route.total-pr.at);
- const next=route.steps.find(s=>s.at>pr.at+3)||route.steps[route.steps.length-1];
- const toNext=Math.max(0,next.at-pr.at);
- if(remain<ARRIVE_M){ arrive(); return; }
- const sub=next.type==="arrive"?`その先が ${route.dest.name}`:(next.name?`${next.text}（${next.name}）`:next.text);
- setBanner(`${Math.round(toNext/5)*5||Math.round(toNext)}<small>m</small>`,sub,next.rot);
- $("navEta").innerHTML=`${mins(remain)}分<small>${Math.round(remain)}m</small>`;
- if(toNext<30&&lastBuzz!==next){ lastBuzz=next; navigator.vibrate?.(120); }
- if(follow) map.panTo([me.lat,me.lng],{animate:true});
+function checkArrive(){
+ if(!dest||!me||!$("arrive").hidden||dist(me,dest)>ARRIVE_M) return;
+ $("arriveText").textContent=`${dest.name}（${dest.floor}）の近くに着きました。喫煙所はありましたか？`;
+ $("arrive").hidden=false;
 }
-function arrive(){
- stopSim(); const t=route.dest; $("arriveText").textContent=`${t.name}（${t.floor}）の近くに着きました。喫煙所はありましたか？`;
- $("arrive").hidden=false; setBanner("到着",t.name,0);
-}
-$("ok").onclick=()=>{ $("arrive").hidden=true; toast("おつかれさまです。一服どうぞ"); endNav(); };
-$("ng").onclick=()=>{ $("arrive").hidden=true; const t=route.dest; hideSpot(t.id); toast("「"+t.name+"」を30日間出さないようにしました。次の候補を出します"); route=null; endNav(); };
-
-/* ===== シミュレーション（GPSがない時のテスト用） ===== */
-$("sim").onclick=()=>{
- if(simTimer){stopSim();return;}
- let s=project(route.coords,route.cum,me).at; $("sim").textContent="止める";
- simTimer=setInterval(()=>{ s+=12; me=pointAt(s); drawMe(); updateNav(); },250); // 早送り
-};
-function stopSim(){ clearInterval(simTimer); simTimer=null; $("sim").textContent="歩くシミュレーション"; }
+$("ok").onclick=()=>{ $("arrive").hidden=true; setDest(null); toast("おつかれさまです。一服どうぞ"); };
+$("ng").onclick=()=>{ $("arrive").hidden=true; const d=dest; setDest(null); hideSpot(d.id);
+ toast("「"+d.name+"」を30日間出さないようにしました。次の候補を出します"); rerank(); };
 
 /* ===== プレミアム機能 ===== */
 function applyPremiumUI(){
@@ -593,13 +501,13 @@ $("buy").onclick=()=>{
  location.href=PAYMENT_LINK;
 };
 $("rainBtn").onclick=()=>{ if(!needPremium()) return; rain=!rain; $("rainBtn").setAttribute("aria-pressed",String(rain));
- toast(rain?"雨の日モード：屋根のある喫煙所を優先します":"雨の日モードをオフにしました"); if(mode==="browse") rerank(); };
+ toast(rain?"雨の日モード：屋根のある喫煙所を優先します":"雨の日モードをオフにしました"); rerank(); };
 $("typeBtn").onclick=()=>{ if(!needPremium()) return;
  tobaccoMode={all:"paper",paper:"heated",heated:"all"}[tobaccoMode];
  $("typeLbl").textContent={all:"種類",paper:"紙巻き",heated:"加熱式"}[tobaccoMode];
  $("typeBtn").setAttribute("aria-pressed",String(tobaccoMode!=="all"));
  toast({all:"すべての喫煙所を出します",paper:"紙巻きが吸える場所を優先（加熱式専用は外します）",heated:"加熱式専用エリアを優先して出します"}[tobaccoMode]);
- if(mode==="browse") rerank(); };
+ rerank(); };
 $("favToggle").onclick=()=>{ if(!needPremium()) return; const t=ranked[choice]; if(!t) return;
  const i=favs.findIndex(f=>f.id===t.id);
  if(i>=0){ favs.splice(i,1); toast("お気に入りから外しました"); }
@@ -613,7 +521,6 @@ $("favBtn").onclick=()=>{ if(!needPremium()) return;
  $("favSheet").hidden=false; };
 $("favClose").onclick=()=>{$("favSheet").hidden=true;};
 function selectSpot(f){
- if(mode==="nav") endNav();
  if(!spots.some(s=>s.id===f.id)) spots.push(f);
  let i=ranked.findIndex(s=>s.id===f.id);
  if(i<0){ ranked.unshift({...f,d:dist(me,f),st:status(f)}); i=0; }
@@ -630,9 +537,8 @@ $("ageNo").onclick=()=>{ $("ageText").textContent="申し訳ありません。20
 /* ===== 現在地 ===== */
 function setMe(p){
  const first=!me; me=p; drawMe(); loadArea(p);
- if(mode==="nav") updateNav();
- else if(first||!ranked.length) rerank();
- else if(!gpsOK) rerank();
+ if(first||!ranked.length||!gpsOK) rerank();
+ checkArrive();
 }
 // LINE・Instagramなど、アプリの中のブラウザかどうか
 const ua=navigator.userAgent;
@@ -647,7 +553,7 @@ function startDemo(reason){
  if(IN_APP) $("inApp").hidden=false; // 現在地が取れなかった時だけ案内する
  const c=$("chips"); c.hidden=false;
  c.innerHTML='<span class="chip demo">デモ</span>'+DEMO_PLACES.map((p,i)=>`<button class="chip" type="button" data-i="${i}">${esc(p.name)}</button>`).join("");
- c.querySelectorAll("button").forEach(b=>b.onclick=()=>{ if(mode==="nav") endNav(); setMe({...DEMO_PLACES[b.dataset.i]}); });
+ c.querySelectorAll("button").forEach(b=>b.onclick=()=>{ setMe({...DEMO_PLACES[b.dataset.i]}); });
  setMe({...DEMO_PLACES[0]});
 }
 let lastRerankPos=null;
@@ -658,7 +564,7 @@ if("geolocation" in navigator){
    // 最初に現在地が取れたら、近くに喫煙所がなくても地図を現在地へ動かす
    if(!gpsOK){ gpsOK=true; $("chips").hidden=true; me=null; map.setView([p.lat,p.lng],17); }
    const moved=!lastRerankPos||dist(lastRerankPos,p)>80;
-   if(mode==="browse"&&moved){ lastRerankPos=p; me=null; }
+   if(moved){ lastRerankPos=p; me=null; }
    setMe(p);
  },err=>{ if(!gpsOK&&!me) startDemo(err.code===1?"位置情報がオフなので、デモの現在地で動かしています":"現在地が取れないので、デモの現在地で動かしています"); },
  {enableHighAccuracy:true,maximumAge:3000,timeout:15000});
