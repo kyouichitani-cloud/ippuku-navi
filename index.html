@@ -272,7 +272,9 @@ function hideSpot(id){try{const o=JSON.parse(localStorage.getItem("ippuku-hidden
 
 /* ===== 地図 ===== */
 const dark=matchMedia("(prefers-color-scheme: dark)").matches;
-const map=L.map("map",{zoomControl:false,attributionControl:true}).setView([34.7015,135.4975],16);
+// 開いた瞬間は、前回いた場所を表示（初めての時だけ大阪駅）
+const lastPos=lsGet("ippuku-last",null);
+const map=L.map("map",{zoomControl:false,attributionControl:true}).setView(lastPos?[lastPos.lat,lastPos.lng]:[34.7015,135.4975],16);
 // 地図は国土地理院の淡色地図（OSMのタイルは、ファイルを直接開くと403で拒否される）
 L.tileLayer("https://cyberjapandata.gsi.go.jp/xyz/pale/{z}/{x}/{y}.png",{
  maxZoom:19,maxNativeZoom:18,attribution:'<a href="https://maps.gsi.go.jp/development/ichiran.html">地理院タイル</a> | 喫煙所データ &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'}).addTo(map);
@@ -574,7 +576,9 @@ let lastRerankPos=null;
 if("geolocation" in navigator){
  navigator.geolocation.watchPosition(pos=>{
    const p={lat:pos.coords.latitude,lng:pos.coords.longitude};
-   if(!gpsOK){ gpsOK=true; $("chips").hidden=true; me=null; }
+   lsSet("ippuku-last",p);
+   // 最初に現在地が取れたら、近くに喫煙所がなくても地図を現在地へ動かす
+   if(!gpsOK){ gpsOK=true; $("chips").hidden=true; me=null; map.setView([p.lat,p.lng],17); }
    const moved=!lastRerankPos||dist(lastRerankPos,p)>80;
    if(mode==="browse"&&moved){ lastRerankPos=p; me=null; }
    setMe(p);
