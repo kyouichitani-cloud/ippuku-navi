@@ -172,7 +172,7 @@ body{background:var(--bg);color:var(--ink);font-family:var(--body);font-size:15p
   </div>
   <div class="sheet" id="sheetAdd" hidden>
     <div class="nm">ここもあるよ</div>
-    <div class="memo">地図を動かして、ピンを喫煙所の場所に合わせてください。</div>
+    <div class="memo">地図を動かしてピンを合わせ、「送る」を押してください。確認してから地図に載ります。</div>
     <input class="field" id="addName" maxlength="40" placeholder="名前（例：○○ビル1Fの喫煙所）">
     <input class="field" id="addMemo" maxlength="80" placeholder="メモ（目印・使える時間など）">
     <div class="row2">
@@ -180,10 +180,9 @@ body{background:var(--bg);color:var(--ink);font-family:var(--body);font-size:15p
       <select class="field" id="addTobacco" aria-label="たばこの種類"><option value="">種類は不明</option><option value="both">紙巻きOK</option><option value="heated">加熱式のみ</option></select>
     </div>
     <div class="btns">
-      <a class="btn primary" id="addSend">LINEで送る</a>
+      <button class="btn primary" id="addSend" type="button">送る</button>
       <button class="btn" id="addCancel" type="button">閉じる</button>
     </div>
-    <button class="btn" id="addCopy" type="button">内容をコピー</button>
   </div>
   <div class="overlay" id="arrive" hidden>
     <div class="card">
@@ -547,10 +546,26 @@ function addMessage(){
 追加用（この1行を spots.txt に貼る）
 ${JSON.stringify(s)}`;
 }
-$("addSend").href="https://line.me/R/share";
-$("addSend").onclick=()=>{ $("addSend").href="https://line.me/R/share?text="+encodeURIComponent(addMessage()); };
-$("addCopy").onclick=async()=>{ try{ await navigator.clipboard.writeText(addMessage()); toast("コピーしました"); }
-  catch(e){ toast("コピーできませんでした。LINEで送ってください"); } };
+// 届け先：Googleフォームの「事前入力したURL」を下の "" の中に貼る（質問は「段落」1つだけ）
+const REPORT_FORM="https://docs.google.com/forms/d/e/1FAIpQLSchKEPMxs-mX1NKnh6txtHXfSNRccbhNxiD6hWUyQvSK-4Y8A/viewform?usp=pp_url&entry.1649141926=";
+function reportTarget(){
+ try{
+  const u=new URL(REPORT_FORM), key=[...u.searchParams.keys()].find(k=>k.startsWith("entry."));
+  return key?{url:u.origin+u.pathname.replace(/viewform$/,"formResponse"),key}:null;
+ }catch(e){ return null; }
+}
+$("addSend").onclick=async()=>{
+ if(!$("addName").value.trim()){ toast("名前を入れてください"); $("addName").focus(); return; }
+ const to=reportTarget(); if(!to){ toast("送り先を準備中です。もう少しお待ちください"); return; }
+ const b=$("addSend"); b.disabled=true; b.textContent="送っています…";
+ try{
+  // フォーム側の返事は読めないので、通信できたら送れたとみなす
+  await fetch(to.url,{method:"POST",mode:"no-cors",body:new URLSearchParams({[to.key]:addMessage()})});
+  $("addName").value=""; $("addMemo").value=""; $("addCancel").click();
+  toast("送りました。ありがとうございます！");
+ }catch(e){ toast("送れませんでした。電波の良い場所でもう一度試してください"); }
+ b.disabled=false; b.textContent="送る";
+};
 
 // 自分たちで追加した喫煙所（spots.txt に1行1件）
 async function loadOurSpots(){
