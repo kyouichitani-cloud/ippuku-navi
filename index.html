@@ -136,7 +136,6 @@ body{background:var(--bg);color:var(--ink);font-family:var(--body);font-size:15p
   </div>
   <div class="mapbox">
     <div id="map"></div>
-    <div class="chips" id="chips" hidden></div>
     <div class="tools">
       <button class="tool" id="rainBtn" type="button" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 12a9 9 0 0 1 18 0Z"/><path d="M12 12v7a2 2 0 0 1-4 0"/></svg>雨の日<span class="lock" data-lock>有料</span></button>
       <button class="tool" id="typeBtn" type="button" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="2" y="13" width="20" height="5" rx="1"/><path d="M16 13v5M18 9c0-2 2-2 2-4M14 9c0-2 2-2 2-4"/></svg><span id="typeLbl">種類</span><span class="lock" data-lock>有料</span></button>
@@ -153,10 +152,11 @@ body{background:var(--bg);color:var(--ink);font-family:var(--body);font-size:15p
     </div>
     <div class="memo" id="dMemo"></div>
     <div class="tags" id="dTags"></div>
-    <div class="btns">
+    <div class="btns" id="actions">
       <a class="btn primary" id="start" aria-disabled="true">Googleマップでナビ</a>
       <button class="btn" id="other" type="button" disabled>次の候補</button>
     </div>
+    <button class="btn primary" id="retry" type="button" hidden>現在地をもう一度取得する</button>
     <button class="ad" id="adSlot" type="button"><span class="adl">広告</span><span><b>一服ナビ プレミアム</b><br><span class="s">種類で絞り込み・雨の日・お気に入り｜<span data-price></span>買い切り</span></span></button>
   </div>
   <div class="overlay" id="arrive" hidden>
@@ -253,14 +253,6 @@ const CURATED=[
  {id:"c-kaze",name:"大阪駅 風の広場 喫煙所",lat:34.7033,lng:135.4957,place:"屋外",floor:"11F",memo:"ノースゲートビル11F 風の広場。駅からエスカレーターで上がる",hours:null},
  {id:"c-yodobashi",covered:true,name:"ヨドバシ梅田 喫煙所",lat:34.7045,lng:135.4962,place:"屋内",floor:"B1ほか",memo:"ヨドバシカメラマルチメディア梅田。B1・1F・上層階に複数",hours:[[570,1320]]}
 ];
-const DEMO_PLACES=[
- {name:"JR大阪駅 御堂筋口",lat:34.7021,lng:135.4983},
- {name:"阪急 茶屋町口",lat:34.7060,lng:135.4996},
- {name:"東梅田駅",lat:34.7004,lng:135.5000},
- {name:"西梅田駅",lat:34.6996,lng:135.4958},
- {name:"北新地駅",lat:34.6975,lng:135.4972}
-];
-
 /* ===== 状態 ===== */
 let me=null, gpsOK=false, spots=[...CURATED], ranked=[], choice=0;
 let follow=true, overpassDone=new Set();
@@ -334,9 +326,16 @@ function fallbackMap(){ // 上の地図が使えない端末では、国土地�
 })();
 const spotLayer=L.layerGroup().addTo(map);
 let meMarker=null;
-map.on("dragstart",()=>{follow=false;$("follow").classList.remove("on");});
-$("follow").onclick=()=>{follow=true;$("follow").classList.add("on");if(me)map.panTo([me.lat,me.lng]);};
-map.on("click",e=>{ if(gpsOK) return; setMe({lat:e.latlng.lat,lng:e.latlng.lng}); }); // デモ時のみ：タップで現在地を移動
+// follow=true の間だけ、アプリが地図の位置や縮尺を動かす。指で触ったら止める
+function setFollow(v){ follow=v; $("follow").classList.toggle("on",v); }
+map.on("dragstart",()=>setFollow(false));
+const box=map.getContainer();
+box.addEventListener("touchstart",e=>{ if(e.touches.length>1) setFollow(false); },{capture:true,passive:true}); // つまんで拡大・縮小
+box.addEventListener("wheel",()=>setFollow(false),{capture:true,passive:true});
+box.addEventListener("dblclick",()=>setFollow(false),{capture:true});
+$("follow").onclick=()=>{ setFollow(true); if(me) map.setView([me.lat,me.lng],17); };
+// 現在地が使えない時は、地図をタップして出発地点を選べる
+map.on("click",e=>{ if(gpsOK) return; setFollow(true); setMe({lat:e.latlng.lat,lng:e.latlng.lng}); });
 
 function drawMe(){
  if(!me) return;
@@ -443,10 +442,12 @@ function rerank(keepId){
   .filter(s=>s.d<3000).sort(sorter);
  choice=keepId?Math.max(0,ranked.findIndex(s=>s.id===keepId)):0;
  showBrowse();
+ if(!follow) drawAll(); // 遠くを見ている時は、そのあたりのピンも残す
 }
 
 /* ===== 画面：探す ===== */
 function showBrowse(){
+ $("actions").hidden=false; $("retry").hidden=true;
  drawSpots();
  const t=ranked[choice];
  if(!t){ $("dName").textContent="近くに見つかりません"; $("dMemo").textContent="3km以内に登録された無料の喫煙所がありません。"; $("eta").textContent="--";
@@ -458,12 +459,12 @@ function showBrowse(){
  $("eta").innerHTML=`${mins(t.d*1.3)}分<small>約${Math.round(t.d*1.3)}m</small>`;
  $("start").href=mapsURL(t); $("start").removeAttribute("aria-disabled"); $("other").disabled=ranked.length<2;
  const br=bearing(me,t); setBanner(`徒歩${mins(t.d*1.3)}<small>分</small>`,`${DIRS[Math.round(br/45)%8]}の方向・${t.name}`,br);
- map.fitBounds(L.latLngBounds([[me.lat,me.lng],[t.lat,t.lng]]),FIT);
+ if(follow) map.fitBounds(L.latLngBounds([[me.lat,me.lng],[t.lat,t.lng]]),FIT);
 }
 function bearing(a,b){const r=Math.PI/180;const y=Math.sin((b.lng-a.lng)*r)*Math.cos(b.lat*r);
  const x=Math.cos(a.lat*r)*Math.sin(b.lat*r)-Math.sin(a.lat*r)*Math.cos(b.lat*r)*Math.cos((b.lng-a.lng)*r);return (Math.atan2(y,x)/r+360)%360;}
 function setBanner(main,sub,rot){ $("bMain").innerHTML=main; $("bSub").textContent=sub; $("turnIcon").style.transform=`rotate(${rot||0}deg)`; }
-$("other").onclick=()=>{ follow=true; choice=(choice+1)%Math.min(5,ranked.length); showBrowse(); };
+$("other").onclick=()=>{ setFollow(true); choice=(choice+1)%Math.min(5,ranked.length); showBrowse(); };
 
 /* ===== ナビはGoogleマップに任せる ===== */
 // 出発地を指定しないと、Googleマップ側の現在地からの徒歩ルートになる
@@ -522,7 +523,7 @@ function selectSpot(f){
  if(!spots.some(s=>s.id===f.id)) spots.push(f);
  let i=ranked.findIndex(s=>s.id===f.id);
  if(i<0){ ranked.unshift({...f,d:dist(me,f),st:status(f)}); i=0; }
- choice=i; follow=true; showBrowse();
+ choice=i; setFollow(true); showBrowse();
 }
 applyPremiumUI();
 if(window.__justUnlocked) setTimeout(()=>toast("プレミアムが使えるようになりました。ありがとうございます"),800);
@@ -533,9 +534,10 @@ $("ageYes").onclick=()=>{ lsSet("ippuku-adult",true); $("ageGate").hidden=true; 
 $("ageNo").onclick=()=>{ $("ageText").textContent="申し訳ありません。20歳未満の方はご利用いただけません。"; $("ageBtns").hidden=true; };
 
 /* ===== 現在地 ===== */
+let rankedAt=null; // 最後に並べ替えた場所
 function setMe(p){
- const first=!me; me=p; drawMe(); loadArea(p);
- if(first||!ranked.length||!gpsOK) rerank();
+ me=p; drawMe(); loadArea(p);
+ if(!gpsOK||!rankedAt||!ranked.length||dist(rankedAt,p)>80){ rankedAt=p; rerank(gpsOK&&choice>0?ranked[choice]?.id:undefined); } // 選んだ候補は変えない
  checkArrive();
 }
 // LINE・Instagramなど、アプリの中のブラウザかどうか
@@ -546,28 +548,45 @@ $("inAppUrl").textContent=SHARE_URL;
 $("inAppClose").onclick=()=>{$("inApp").hidden=true;};
 $("copyUrl").onclick=async()=>{ try{ await navigator.clipboard.writeText(SHARE_URL); $("copyUrl").textContent="コピーしました"; }
   catch(e){ $("copyUrl").textContent="上のURLを長押し"; } };
-function startDemo(reason){
- gpsOK=false; toast(reason);
- if(IN_APP) $("inApp").hidden=false; // 現在地が取れなかった時だけ案内する
- const c=$("chips"); c.hidden=false;
- c.innerHTML='<span class="chip demo">デモ</span>'+DEMO_PLACES.map((p,i)=>`<button class="chip" type="button" data-i="${i}">${esc(p.name)}</button>`).join("");
- c.querySelectorAll("button").forEach(b=>b.onclick=()=>{ setMe({...DEMO_PLACES[b.dataset.i]}); });
- setMe({...DEMO_PLACES[0]});
+// 現在地が使えない時は、直し方を出す
+function howToAllow(){
+ if(/iPhone|iPad/.test(ua)) return "iPhoneの「設定」→「プライバシーとセキュリティ」→「位置情報サービス」をオンにして、お使いのブラウザを「使用中は許可」にしてください。";
+ if(/Android/.test(ua)) return "アドレスバー左のマーク →「権限」→「位置情報」を許可してください。";
+ return "ブラウザの設定で、このサイトの位置情報を許可してください。";
 }
-let lastRerankPos=null;
-if("geolocation" in navigator){
- navigator.geolocation.watchPosition(pos=>{
-   const p={lat:pos.coords.latitude,lng:pos.coords.longitude};
-   lsSet("ippuku-last",p);
-   // 最初に現在地が取れたら、近くに喫煙所がなくても地図を現在地へ動かす
-   if(!gpsOK){ gpsOK=true; $("chips").hidden=true; me=null; map.setView([p.lat,p.lng],17); }
-   const moved=!lastRerankPos||dist(lastRerankPos,p)>80;
-   if(moved){ lastRerankPos=p; me=null; }
-   setMe(p);
- },err=>{ if(!gpsOK&&!me) startDemo(err.code===1?"位置情報がオフなので、デモの現在地で動かしています":"現在地が取れないので、デモの現在地で動かしています"); },
- {enableHighAccuracy:true,maximumAge:3000,timeout:15000});
- setTimeout(()=>{ if(!me) startDemo("現在地が取れないので、デモの現在地で動かしています"); },16000);
-}else startDemo("この端末では位置情報が使えないので、デモで動かしています");
+function noLocation(denied){
+ if(gpsOK||me) return;
+ setBanner("現在地が不明","地図をタップしても探せます",0);
+ $("rank").textContent="現在地が使えません";
+ $("dName").textContent=denied?"位置情報がオフです":"現在地を取得できません";
+ $("dMemo").textContent=denied?howToAllow():"電波の良い場所で、もう一度試してください。";
+ $("eta").textContent="--"; $("dTags").innerHTML="";
+ $("actions").hidden=true; $("retry").hidden=false;
+ if(IN_APP) $("inApp").hidden=false;
+}
+$("retry").onclick=()=>location.reload();
+
+let watchId=null, precise=true;
+function onPosition(pos){
+ const p={lat:pos.coords.latitude,lng:pos.coords.longitude};
+ lsSet("ippuku-last",p);
+ // 最初に現在地が取れたら、近くに喫煙所がなくても地図を現在地へ動かす（地図を触っていた時は動かさない）
+ if(!gpsOK){ gpsOK=true; rankedAt=null; if(follow) map.setView([p.lat,p.lng],17); }
+ setMe(p);
+ if(!precise){ precise=true; startWatch(); } // 取れたら高い精度に戻す
+}
+function onPositionError(err){
+ if(gpsOK) return; // 一度取れたあとの一時的な失敗は無視する
+ if(err.code===1) return noLocation(true);
+ if(precise){ precise=false; startWatch(); return; } // 屋内などは精度を下げてもう一度
+ noLocation(false);
+}
+function startWatch(){
+ if(watchId!=null) navigator.geolocation.clearWatch(watchId);
+ watchId=navigator.geolocation.watchPosition(onPosition,onPositionError,
+  {enableHighAccuracy:precise,maximumAge:precise?3000:60000,timeout:15000});
+}
+if("geolocation" in navigator) startWatch(); else noLocation(false);
 $("follow").classList.add("on");
 </script>
 </body>
