@@ -273,8 +273,9 @@ function hideSpot(id){try{const o=JSON.parse(localStorage.getItem("ippuku-hidden
 /* ===== 地図 ===== */
 const dark=matchMedia("(prefers-color-scheme: dark)").matches;
 const map=L.map("map",{zoomControl:false,attributionControl:true}).setView([34.7015,135.4975],16);
-L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{
- maxZoom:19,attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'}).addTo(map);
+// 地図は国土地理院の淡色地図（OSMのタイルは、ファイルを直接開くと403で拒否される）
+L.tileLayer("https://cyberjapandata.gsi.go.jp/xyz/pale/{z}/{x}/{y}.png",{
+ maxZoom:19,maxNativeZoom:18,attribution:'<a href="https://maps.gsi.go.jp/development/ichiran.html">地理院タイル</a> | 喫煙所データ &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'}).addTo(map);
 const spotLayer=L.layerGroup().addTo(map);
 let routeLine=null, routeCasing=null, meMarker=null;
 map.on("dragstart",()=>{follow=false;$("follow").classList.remove("on");});
